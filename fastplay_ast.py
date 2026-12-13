@@ -142,14 +142,29 @@ class ASTPatternDetector(ast.NodeVisitor):
                 self.findings[20].append(stmt.lineno)
                 break
 
-        # Track scope
+        # A function body executes independently of the context in which its
+        # definition appears. Do not inherit the enclosing loop or with-block
+        # state when analyzing a nested function. Preserve and restore the
+        # enclosing traversal state so the surrounding visitor remains intact.
         old_scope = self._scope
         old_scope_name = self._scope_name
+        old_loop_depth = self._loop_depth
+        old_in_loop = self._in_loop
+        old_in_with = self._in_with
+
         self._scope = "function"
         self._scope_name = node.name
-        self.generic_visit(node)
-        self._scope = old_scope
-        self._scope_name = old_scope_name
+        self._loop_depth = 0
+        self._in_loop = False
+        self._in_with = False
+        try:
+            self.generic_visit(node)
+        finally:
+            self._scope = old_scope
+            self._scope_name = old_scope_name
+            self._loop_depth = old_loop_depth
+            self._in_loop = old_in_loop
+            self._in_with = old_in_with
 
     # async def gets the same pattern detection as def
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -174,9 +189,11 @@ class ASTPatternDetector(ast.NodeVisitor):
         old_scope_name = self._scope_name
         self._scope = "class"
         self._scope_name = node.name
-        self.generic_visit(node)
-        self._scope = old_scope
-        self._scope_name = old_scope_name
+        try:
+            self.generic_visit(node)
+        finally:
+            self._scope = old_scope
+            self._scope_name = old_scope_name
 
     def visit_Try(self, node):
         self.has_try_except = True
@@ -203,8 +220,10 @@ class ASTPatternDetector(ast.NodeVisitor):
         # Visit children with _in_with flag
         old_in_with = self._in_with
         self._in_with = True
-        self.generic_visit(node)
-        self._in_with = old_in_with
+        try:
+            self.generic_visit(node)
+        finally:
+            self._in_with = old_in_with
 
     visit_AsyncWith = visit_With
 
@@ -296,9 +315,11 @@ class ASTPatternDetector(ast.NodeVisitor):
         # Track in_loop for I/O detection
         old_in_loop = self._in_loop
         self._in_loop = True
-        self.generic_visit(node)
-        self._in_loop = old_in_loop
-        self._loop_depth -= 1
+        try:
+            self.generic_visit(node)
+        finally:
+            self._in_loop = old_in_loop
+            self._loop_depth -= 1
 
     def visit_While(self, node):
         """Mirror visit_For: track loop nesting and in_loop state."""
@@ -331,9 +352,11 @@ class ASTPatternDetector(ast.NodeVisitor):
             self.findings[2].append(node.lineno)
         old_in_loop = self._in_loop
         self._in_loop = True
-        self.generic_visit(node)
-        self._in_loop = old_in_loop
-        self._loop_depth -= 1
+        try:
+            self.generic_visit(node)
+        finally:
+            self._in_loop = old_in_loop
+            self._loop_depth -= 1
 
     def visit_Global(self, node):
         for name in node.names:

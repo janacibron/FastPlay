@@ -43,3 +43,89 @@ def test_fixture_dirs_excluded_from_discovery():
     from fastplay_config import EXCLUDE_DIRS
     for d in ("fixtures", "benchmarks", "scans", "reports"):
         assert d in EXCLUDE_DIRS
+
+
+
+def test_nested_function_inside_loop_is_not_n_plus_one():
+    src = """def outer(session, records):
+    for record in records:
+        def helper():
+            return session.execute(select(T).where(T.id == record.id))
+        register(helper)
+"""
+    findings = analyze_with_ast(src, "probe.py")
+    assert 3 not in findings
+
+
+def test_nested_function_inside_with_detects_unmanaged_resource():
+    src = """def outer():
+    with open("outer.txt") as outer_file:
+        def helper():
+            f = open("inner.txt")
+            return f
+        register(helper)
+"""
+    findings = analyze_with_ast(src, "probe.py")
+    assert 23 in findings
+    assert findings[23] == [4]
+
+
+def test_async_nested_function_inside_loop_is_not_n_plus_one():
+    src = """async def outer(session, records):
+    for record in records:
+        async def helper():
+            return await session.execute(select(T).where(T.id == record.id))
+        register(helper)
+"""
+    findings = analyze_with_ast(src, "probe.py")
+    assert 3 not in findings
+
+
+def test_async_nested_function_inside_with_detects_unmanaged_resource():
+    src = """async def outer():
+    with open("outer.txt") as outer_file:
+        async def helper():
+            f = open("inner.txt")
+            return f
+        register(helper)
+"""
+    findings = analyze_with_ast(src, "probe.py")
+    assert 23 in findings
+    assert findings[23] == [4]
+
+
+def test_nested_function_loop_depth_starts_at_function_boundary():
+    src = """def outer():
+    for outer_item in outer_items:
+        def helper():
+            for first in first_items:
+                for second in second_items:
+                    pass
+        register(helper)
+"""
+    findings = analyze_with_ast(src, "probe.py")
+    assert findings.get(2) == [5]
+
+
+def test_enclosing_loop_state_restored_after_nested_function():
+    src = """def outer(session, records):
+    for record in records:
+        def helper():
+            return session.execute(select(T).where(T.id == record.id))
+        register(helper)
+        session.execute(select(T).where(T.id == record.id))
+"""
+    findings = analyze_with_ast(src, "probe.py")
+    assert findings.get(3) == [6]
+
+
+def test_enclosing_with_state_restored_after_nested_function():
+    src = """def outer():
+    with open("outer.txt") as outer_file:
+        def helper():
+            f = open("inner.txt")
+            return f
+        outer_other = open("also-managed-by-with-context.txt")
+"""
+    findings = analyze_with_ast(src, "probe.py")
+    assert findings.get(23) == [4]
